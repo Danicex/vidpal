@@ -1,0 +1,4 @@
+{
+  "CLERK_PUBLISHABLE_KEY": "pk_live_REPLACE_ME",
+  "API_BASE_URL": "https://api.example.com"
+}

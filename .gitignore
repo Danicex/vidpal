@@ -1,0 +1,10 @@
+.dart_tool/
+build/
+config/*.json
+!config/*.example.json
+*.iml
+.idea/
+.flutter-plugins-dependencies
+
+
+
