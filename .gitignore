@@ -4,6 +4,8 @@ config/*.json
 !config/*.example.json
 *.iml
 .idea/
+ios/
+android/
 .flutter-plugins-dependencies
 
 
