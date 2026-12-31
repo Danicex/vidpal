@@ -11,6 +11,9 @@ class AppStyle {
   static const darkBackground = Color(0xFF0F0F14);
   static const darkSurface = Color(0xFF1A1A22);
 
+  // Glass tint over the live camera
+  static const cameraTint = Color(0x59E5735A);
+
   // Any Google Fonts name: 'Inter', 'Poppins', 'Nunito', 'Roboto'...
   static const fontFamily = 'Inter';
 

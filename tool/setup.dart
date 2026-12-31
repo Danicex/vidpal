@@ -47,6 +47,25 @@ Future<void> main() async {
     'xmlns:android="http://schemas.android.com/apk/res/android">',
     '\n    <uses-permission android:name="android.permission.INTERNET" />',
   );
+  for (final name in ['CAMERA', 'RECORD_AUDIO']) {
+    patch(
+      manifest,
+      'android.permission.$name',
+      'xmlns:android="http://schemas.android.com/apk/res/android">',
+      '\n    <uses-permission android:name="android.permission.$name" />',
+    );
+  }
+  for (final (key, text) in [
+    ('NSMicrophoneUsageDescription', 'Used to record sound for your videos.'),
+    ('NSPhotoLibraryAddUsageDescription', 'Used to save your videos.'),
+  ]) {
+    patch(
+      'ios/Runner/Info.plist',
+      key,
+      '<dict>',
+      '\n\t<key>$key</key>\n\t<string>$text</string>',
+    );
+  }
   patch(
     'ios/Runner/Info.plist',
     'NSPhotoLibraryUsageDescription',

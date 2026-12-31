@@ -12,6 +12,11 @@ dependencies:
     sdk: flutter
   clerk_auth: 0.0.18-beta      # pinned: beta, may break between versions
   clerk_flutter: 0.0.18-beta   # pinned
+  camera: ^0.12.0
+  gal: ^3.0.0
+  path_provider: ^2.1.5
+  pro_video_editor: ^2.67.0
+  sqflite: ^2.4.0
   google_fonts: ^8.2.1         # 9.x uses material_ui, which clashes with this app
   http: ^1.2.0
   image_picker: ^1.1.0

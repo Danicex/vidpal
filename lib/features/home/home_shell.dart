@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../config/app_style.dart';
+import '../camera/record_screen.dart';
 import '../items/items_screen.dart';
 import '../profile/profile_screen.dart';
 import '../settings/settings_screen.dart';
@@ -52,6 +53,13 @@ class _HomeShellState extends State<HomeShell>
   }
 
   void _select(int index) {
+    // "Record" opens full screen, so the camera only runs while you use it.
+    if (index == _tabs.length) {
+      _navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const RecordScreen()),
+      );
+      return;
+    }
     if (index == _index) return;
     setState(() => _index = index);
     _fade.forward(from: 0);
@@ -74,6 +82,10 @@ class _HomeShellState extends State<HomeShell>
         destinations: [
           for (final tab in _tabs)
             NavigationDestination(icon: Icon(tab.icon), label: tab.label),
+          const NavigationDestination(
+            icon: Icon(Icons.videocam_outlined),
+            label: 'Record',
+          ),
         ],
       ),
     );

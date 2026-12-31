@@ -2,7 +2,7 @@
 ///   flutter run --dart-define-from-file=config/dev.json
 /// Never put secret keys here: anything in an app can be extracted.
 class AppConfig {
-  static const appName = 'App Template';
+  static const appName = 'VidPal';
   static const clerkPublishableKey = String.fromEnvironment(
     'CLERK_PUBLISHABLE_KEY',
   );

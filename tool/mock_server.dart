@@ -24,6 +24,13 @@ Future<void> main() async {
       if (method == 'DELETE' && request.uri.path == '/me') {
         items.clear();
         status = 204;
+      } else if (method == 'POST' && request.uri.path == '/generate_script') {
+        reply = {
+          'scripts': [
+            'Hey everyone! Today we are talking about ${data['prompt']}.',
+            'That is it for today. Follow for more!',
+          ],
+        };
       } else if (parts.isEmpty || parts[0] != 'items' || parts.length > 2) {
         status = 404;
       } else if (id == null && method == 'GET') {

@@ -28,8 +28,11 @@ class ApiClient {
   final http.Client _http;
 
   Future<dynamic> get(String path) => _send('GET', path);
-  Future<dynamic> post(String path, Map<String, dynamic> body) =>
-      _send('POST', path, body);
+  Future<dynamic> post(
+    String path,
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 15),
+  }) => _send('POST', path, body, timeout);
   Future<dynamic> patch(String path, Map<String, dynamic> body) =>
       _send('PATCH', path, body);
   Future<dynamic> delete(String path) => _send('DELETE', path);
@@ -38,6 +41,7 @@ class ApiClient {
     String method,
     String path, [
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 15),
   ]) async {
     final http.Response response;
     try {
@@ -48,8 +52,8 @@ class ApiClient {
         request.body = jsonEncode(body);
       }
       response = await http.Response.fromStream(
-        await _http.send(request).timeout(const Duration(seconds: 15)),
-      ).timeout(const Duration(seconds: 15));
+        await _http.send(request).timeout(timeout),
+      ).timeout(timeout);
     } on SocketException {
       throw ApiException('No internet connection', offline: true);
     } on http.ClientException {

@@ -1,0 +1,1147 @@
+diff --git a/README.md b/README.md
+index b0d62a3..98adc1c 100644
+--- a/README.md
++++ b/README.md
+@@ -42,6 +42,7 @@ Make a model with `fromJson`, then:
+     PATCH  /items/:id    -> {id, title}
+     DELETE /items/:id    -> 204
+     DELETE /me           -> 204  (delete all this user's data; safe to repeat)
++    POST   /generate_script {prompt} -> {scripts: [text, ...]}
+ 
+ Every request has `Authorization: Bearer <Clerk session token>`. Your server
+ **must verify it** with a Clerk backend SDK, take the user ID from the verified
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index daf0fcb..94aabb1 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -1,7 +1,14 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <uses-permission android:name="android.permission.INTERNET" />
++    <uses-permission android:name="android.permission.CAMERA" />
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <!-- Saving videos to the gallery on Android 10 and older. -->
++    <uses-permission
++        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
++        android:maxSdkVersion="29" />
+     <application
+         android:label="vidpal"
++        android:requestLegacyExternalStorage="true"
+         android:name="${applicationName}"
+         android:icon="@mipmap/ic_launcher">
+         <activity
+diff --git a/ios/Runner/Info.plist b/ios/Runner/Info.plist
+index 122a16e..37d743f 100644
+--- a/ios/Runner/Info.plist
++++ b/ios/Runner/Info.plist
+@@ -3,9 +3,13 @@
+ <plist version="1.0">
+ <dict>
+ 	<key>NSPhotoLibraryUsageDescription</key>
+-	<string>Used to set your profile photo.</string>
++	<string>Used to set your profile photo and save your videos.</string>
+ 	<key>NSCameraUsageDescription</key>
+-	<string>Used to take your profile photo.</string>
++	<string>Used to record videos and take your profile photo.</string>
++	<key>NSMicrophoneUsageDescription</key>
++	<string>Used to record sound for your videos.</string>
++	<key>NSPhotoLibraryAddUsageDescription</key>
++	<string>Used to save your videos.</string>
+ 	<key>CADisableMinimumFrameDurationOnPhone</key>
+ 	<true/>
+ 	<key>CFBundleDevelopmentRegion</key>
+diff --git a/lib/config/app_style.dart b/lib/config/app_style.dart
+index 8b1d9bd..eac652d 100644
+--- a/lib/config/app_style.dart
++++ b/lib/config/app_style.dart
+@@ -11,6 +11,9 @@ class AppStyle {
+   static const darkBackground = Color(0xFF0F0F14);
+   static const darkSurface = Color(0xFF1A1A22);
+ 
++  // Glass tint over the live camera
++  static const cameraTint = Color(0x59E5735A);
++
+   // Any Google Fonts name: 'Inter', 'Poppins', 'Nunito', 'Roboto'...
+   static const fontFamily = 'Inter';
+ 
+diff --git a/lib/core/api_client.dart b/lib/core/api_client.dart
+index 6ca9e3c..bd7da65 100644
+--- a/lib/core/api_client.dart
++++ b/lib/core/api_client.dart
+@@ -28,8 +28,11 @@ class ApiClient {
+   final http.Client _http;
+ 
+   Future<dynamic> get(String path) => _send('GET', path);
+-  Future<dynamic> post(String path, Map<String, dynamic> body) =>
+-      _send('POST', path, body);
++  Future<dynamic> post(
++    String path,
++    Map<String, dynamic> body, {
++    Duration timeout = const Duration(seconds: 15),
++  }) => _send('POST', path, body, timeout);
+   Future<dynamic> patch(String path, Map<String, dynamic> body) =>
+       _send('PATCH', path, body);
+   Future<dynamic> delete(String path) => _send('DELETE', path);
+@@ -38,6 +41,7 @@ class ApiClient {
+     String method,
+     String path, [
+     Map<String, dynamic>? body,
++    Duration timeout = const Duration(seconds: 15),
+   ]) async {
+     final http.Response response;
+     try {
+@@ -48,8 +52,8 @@ class ApiClient {
+         request.body = jsonEncode(body);
+       }
+       response = await http.Response.fromStream(
+-        await _http.send(request).timeout(const Duration(seconds: 15)),
+-      ).timeout(const Duration(seconds: 15));
++        await _http.send(request).timeout(timeout),
++      ).timeout(timeout);
+     } on SocketException {
+       throw ApiException('No internet connection', offline: true);
+     } on http.ClientException {
+diff --git a/lib/features/camera/display_script.dart b/lib/features/camera/display_script.dart
+index 9101b95..528761a 100644
+--- a/lib/features/camera/display_script.dart
++++ b/lib/features/camera/display_script.dart
+@@ -1,12 +1,98 @@
+-this file renders the scripts on the live camera. 
+-it renders as a card as a classy bg. 
+-the scripts comes from local db (sqlite). but for now lest use a variable (stored as an array of obj)
+-it has 2 btn <  >.
+-< moves back while > moves forward the script
+-
+-here is the data structure: 
+-[
+-  {
+-    script_id: "script_1",
+-    content: "......."
+-}, ....]
++import 'dart:ui';
++
++import 'package:flutter/material.dart';
++import 'package:google_fonts/google_fonts.dart';
++
++import '../../config/app_style.dart';
++import 'script.dart';
++
++/// The glassy teleprompter card shown on top of the live camera.
++/// `<` goes back a scene, `>` goes forward.
++class ScriptCard extends StatefulWidget {
++  const ScriptCard({super.key, required this.scripts});
++
++  final List<Script> scripts;
++
++  @override
++  State<ScriptCard> createState() => _ScriptCardState();
++}
++
++class _ScriptCardState extends State<ScriptCard> {
++  int _index = 0;
++
++  @override
++  void didUpdateWidget(ScriptCard old) {
++    super.didUpdateWidget(old);
++    // Scripts may have been deleted since the last build.
++    final last = widget.scripts.length - 1;
++    if (_index > last) _index = last < 0 ? 0 : last;
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final scripts = widget.scripts;
++    final script = scripts.isEmpty ? null : scripts[_index];
++    final style = GoogleFonts.poppins(
++      color: Colors.white,
++      fontWeight: FontWeight.w700,
++      shadows: const [Shadow(blurRadius: 4, color: Colors.black45)],
++    );
++
++    return ClipRRect(
++      borderRadius: BorderRadius.circular(AppStyle.radius * 1.5),
++      child: BackdropFilter(
++        filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
++        child: ColoredBox(
++          color: AppStyle.cameraTint,
++          child: Column(
++            children: [
++              Row(
++                children: [
++                  IconButton(
++                    tooltip: 'Previous scene',
++                    color: Colors.white,
++                    iconSize: 32,
++                    icon: const Icon(Icons.chevron_left),
++                    onPressed: _index > 0
++                        ? () => setState(() => _index--)
++                        : null,
++                  ),
++                  Expanded(
++                    child: Text(
++                      script == null ? 'No script' : 'Scene ${_index + 1}',
++                      textAlign: TextAlign.center,
++                      style: style.copyWith(fontSize: 20),
++                    ),
++                  ),
++                  IconButton(
++                    tooltip: 'Next scene',
++                    color: Colors.white,
++                    iconSize: 32,
++                    icon: const Icon(Icons.chevron_right),
++                    onPressed: _index < scripts.length - 1
++                        ? () => setState(() => _index++)
++                        : null,
++                  ),
++                ],
++              ),
++              Expanded(
++                child: SingleChildScrollView(
++                  // A new key scrolls each scene back to the top.
++                  key: ValueKey(script?.id),
++                  padding: const EdgeInsets.all(AppStyle.spacing),
++                  child: SizedBox(
++                    width: double.infinity,
++                    child: Text(
++                      script?.content ?? 'Tap the list icon to add one.',
++                      style: style.copyWith(fontSize: 17),
++                    ),
++                  ),
++                ),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/camera/record_config_screen.dart b/lib/features/camera/record_config_screen.dart
+index efe2102..48abbcd 100644
+--- a/lib/features/camera/record_config_screen.dart
++++ b/lib/features/camera/record_config_screen.dart
+@@ -1,4 +1,212 @@
+-this is the video setting page where user can crud script
++import 'package:flutter/material.dart';
+ 
+-it gets saved in the local db (sqlite)
+-it also has an option for ai generated script. (for this send a req to /generate_script //use the api helper if there is one if none copy the api helper from my previous app and use it). 
+\ No newline at end of file
++import '../../config/app_style.dart';
++import '../../core/api_client.dart';
++import '../../core/services.dart';
++import '../../core/validators.dart';
++import '../../widgets/feedback.dart';
++import '../../widgets/states.dart';
++import 'script.dart';
++import 'script_store.dart';
++
++/// Video settings: add, edit, delete and AI-generate scripts.
++class RecordConfigScreen extends StatefulWidget {
++  const RecordConfigScreen({super.key});
++
++  @override
++  State<RecordConfigScreen> createState() => _RecordConfigScreenState();
++}
++
++class _RecordConfigScreenState extends State<RecordConfigScreen> {
++  final _store = ScriptStore.instance;
++  bool _generating = false;
++
++  Future<void> _run(Future<void> Function() action) async {
++    try {
++      await action();
++    } on ApiException catch (e) {
++      if (mounted) showToast(context, e.message, error: true);
++    } catch (e) {
++      debugPrint('Script change failed: $e');
++      if (mounted) showToast(context, 'Could not save', error: true);
++    }
++  }
++
++  Future<String?> _ask({
++    required String label,
++    required String button,
++    String initial = '',
++  }) => showModalBottomSheet<String>(
++    context: context,
++    isScrollControlled: true,
++    showDragHandle: true,
++    builder: (_) => _TextForm(label: label, button: button, initial: initial),
++  );
++
++  Future<void> _edit([Script? script]) async {
++    final text = await _ask(
++      label: 'Script',
++      button: 'Save',
++      initial: script?.content ?? '',
++    );
++    if (text == null) return;
++    await _run(
++      () =>
++          script == null ? _store.add([text]) : _store.update(script.id, text),
++    );
++  }
++
++  Future<void> _delete(Script script) async {
++    final ok = await confirmDialog(
++      context,
++      title: 'Delete script?',
++      message: 'This cannot be undone.',
++      confirmLabel: 'Delete',
++      destructive: true,
++    );
++    if (ok) await _run(() => _store.delete(script.id));
++  }
++
++  Future<void> _generate() async {
++    final prompt = await _ask(
++      label: 'What is your video about?',
++      button: 'Generate',
++    );
++    if (prompt == null || !mounted) return;
++    setState(() => _generating = true);
++    await _run(() async {
++      final reply = await api.post('/generate_script', {
++        'prompt': prompt,
++      }, timeout: const Duration(seconds: 60)); // AI replies can be slow.
++      final scripts = parseGeneratedScripts(reply);
++      if (scripts.isEmpty) throw ApiException('The AI returned no script');
++      await _store.add(scripts);
++    });
++    if (mounted) setState(() => _generating = false);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Scaffold(
++      appBar: AppBar(
++        title: const Text('Video settings'),
++        bottom: _generating
++            ? const PreferredSize(
++                preferredSize: Size.fromHeight(4),
++                child: LinearProgressIndicator(),
++              )
++            : null,
++        actions: [
++          TextButton.icon(
++            onPressed: _generating ? null : _generate,
++            icon: const Icon(Icons.auto_awesome),
++            label: const Text('AI script'),
++          ),
++        ],
++      ),
++      floatingActionButton: FloatingActionButton(
++        tooltip: 'Add script',
++        onPressed: _edit,
++        child: const Icon(Icons.add),
++      ),
++      body: ValueListenableBuilder(
++        valueListenable: _store.scripts,
++        builder: (context, scripts, _) => scripts.isEmpty
++            ? const MessageView(
++                icon: Icons.description_outlined,
++                title: 'No scripts yet',
++                message: 'Tap + to write one, or generate one with AI.',
++              )
++            : ListView.builder(
++                padding: const EdgeInsets.fromLTRB(
++                  AppStyle.spacing,
++                  AppStyle.spacing,
++                  AppStyle.spacing,
++                  88,
++                ),
++                itemCount: scripts.length,
++                itemBuilder: (context, i) => Card(
++                  child: ListTile(
++                    title: Text('Scene ${i + 1}'),
++                    subtitle: Text(
++                      scripts[i].content,
++                      maxLines: 3,
++                      overflow: TextOverflow.ellipsis,
++                    ),
++                    onTap: () => _edit(scripts[i]),
++                    trailing: IconButton(
++                      tooltip: 'Delete',
++                      icon: const Icon(Icons.delete_outline),
++                      onPressed: () => _delete(scripts[i]),
++                    ),
++                  ),
++                ),
++              ),
++      ),
++    );
++  }
++}
++
++class _TextForm extends StatefulWidget {
++  const _TextForm({
++    required this.label,
++    required this.button,
++    required this.initial,
++  });
++
++  final String label;
++  final String button;
++  final String initial;
++
++  @override
++  State<_TextForm> createState() => _TextFormState();
++}
++
++class _TextFormState extends State<_TextForm> {
++  final _form = GlobalKey<FormState>();
++  late final _text = TextEditingController(text: widget.initial);
++
++  @override
++  void dispose() {
++    _text.dispose();
++    super.dispose();
++  }
++
++  void _submit() {
++    if (_form.currentState!.validate()) {
++      Navigator.pop(context, _text.text.trim());
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Padding(
++      padding: EdgeInsets.fromLTRB(
++        AppStyle.spacing,
++        0,
++        AppStyle.spacing,
++        MediaQuery.viewInsetsOf(context).bottom + AppStyle.spacing,
++      ),
++      child: Form(
++        key: _form,
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            TextFormField(
++              controller: _text,
++              autofocus: true,
++              minLines: 3,
++              maxLines: 8,
++              textCapitalization: TextCapitalization.sentences,
++              decoration: InputDecoration(labelText: widget.label),
++              validator: Validators.required,
++            ),
++            const SizedBox(height: AppStyle.spacing),
++            FilledButton(onPressed: _submit, child: Text(widget.button)),
++          ],
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/camera/record_screen.dart b/lib/features/camera/record_screen.dart
+index 41464ca..3debd03 100644
+--- a/lib/features/camera/record_screen.dart
++++ b/lib/features/camera/record_screen.dart
+@@ -1,6 +1,340 @@
+-this screen is the live camera screen
+-it lets user record with the front camera alone. (video alone)
+-it also lets user select frame size. (dont know if i should call this aspect ratio instead.) app supports 3 (video frame 4:5, 9:16, and youtube format )
+-this screen renders the script live on a glassy bg.
++import 'dart:async';
+ 
+-it also has a btn to access the video settings
++import 'package:camera/camera.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++
++import '../../config/app_style.dart';
++import '../../widgets/feedback.dart';
++import '../../widgets/states.dart';
++import 'display_script.dart';
++import 'record_config_screen.dart';
++import 'script_store.dart';
++import 'video_export.dart';
++import 'video_format.dart';
++
++/// Live front-camera screen: pick a frame size, read your script, record.
++class RecordScreen extends StatefulWidget {
++  const RecordScreen({super.key});
++
++  @override
++  State<RecordScreen> createState() => _RecordScreenState();
++}
++
++class _RecordScreenState extends State<RecordScreen> {
++  final _store = ScriptStore.instance;
++  CameraController? _camera;
++  late final AppLifecycleListener _lifecycle;
++  VideoFormat _format = VideoFormat.portrait;
++  String? _error;
++  bool _opening = false;
++  bool _busy = false; // starting, stopping or saving
++  bool _recording = false;
++  final _watch = Stopwatch();
++  Timer? _ticker;
++
++  @override
++  void initState() {
++    super.initState();
++    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
++    // Give the camera back to the phone while the app is in the background.
++    _lifecycle = AppLifecycleListener(onHide: _release, onShow: _openCamera);
++    _openCamera();
++    _loadScripts();
++  }
++
++  @override
++  void dispose() {
++    SystemChrome.setPreferredOrientations(const []);
++    _lifecycle.dispose();
++    _ticker?.cancel();
++    _camera?.dispose();
++    super.dispose();
++  }
++
++  Future<void> _loadScripts() async {
++    try {
++      await _store.load();
++    } catch (_) {
++      if (mounted) showToast(context, 'Could not load scripts', error: true);
++    }
++  }
++
++  Future<void> _openCamera() async {
++    if (_opening || _camera != null) return;
++    _opening = true;
++    if (mounted) setState(() => _error = null);
++    CameraController? camera;
++    try {
++      final front = (await availableCameras()).firstWhere(
++        (c) => c.lensDirection == CameraLensDirection.front,
++        orElse: () => throw CameraException('none', 'No front camera found.'),
++      );
++      camera = CameraController(front, ResolutionPreset.veryHigh);
++      await camera.initialize();
++      await camera.lockCaptureOrientation(DeviceOrientation.portraitUp);
++      if (!mounted) {
++        await camera.dispose();
++        return;
++      }
++      setState(() => _camera = camera);
++    } on CameraException catch (e) {
++      await camera?.dispose();
++      if (mounted) {
++        setState(
++          () => _error = e.code.contains('AccessDenied')
++              ? 'Allow camera and microphone access in your phone settings.'
++              : e.description ?? 'Could not open the camera.',
++        );
++      }
++    } finally {
++      _opening = false;
++    }
++  }
++
++  Future<void> _release() async {
++    if (_recording) await _stop();
++    // Saving takes a while. Keep the camera if the user already came back.
++    final state = WidgetsBinding.instance.lifecycleState;
++    if (mounted &&
++        (state == AppLifecycleState.resumed ||
++            state == AppLifecycleState.inactive)) {
++      return;
++    }
++    final camera = _camera;
++    if (camera == null) return;
++    _camera = null;
++    if (mounted) setState(() {});
++    await camera.dispose();
++  }
++
++  Future<void> _start() async {
++    final camera = _camera;
++    if (camera == null || _busy) return;
++    setState(() => _busy = true);
++    try {
++      await camera.startVideoRecording();
++      _watch
++        ..reset()
++        ..start();
++      _ticker = Timer.periodic(
++        const Duration(seconds: 1),
++        (_) => setState(() {}),
++      );
++      _recording = true;
++    } on CameraException catch (e) {
++      if (mounted) {
++        showToast(context, e.description ?? 'Could not record', error: true);
++      }
++    }
++    if (mounted) setState(() => _busy = false);
++  }
++
++  Future<void> _stop() async {
++    final camera = _camera;
++    if (camera == null || _busy || !_recording) return;
++    setState(() => _busy = true);
++    _ticker?.cancel();
++    _watch.stop();
++    try {
++      final file = await camera.stopVideoRecording();
++      _recording = false;
++      final cropped = await saveRecording(file.path, _format);
++      if (mounted) {
++        showToast(
++          context,
++          cropped
++              ? 'Saved to your gallery'
++              : 'Could not crop to ${_format.label}. Full video saved.',
++          error: !cropped,
++        );
++      }
++    } catch (e) {
++      _recording = false;
++      debugPrint('Saving failed: $e');
++      if (mounted) showToast(context, 'Could not save the video', error: true);
++    }
++    if (mounted) setState(() => _busy = false);
++  }
++
++  void _openScripts() => Navigator.push(
++    context,
++    MaterialPageRoute<void>(builder: (_) => const RecordConfigScreen()),
++  );
++
++  String get _elapsed {
++    final s = _watch.elapsed.inSeconds;
++    return '${(s ~/ 60).toString().padLeft(2, '0')}:'
++        '${(s % 60).toString().padLeft(2, '0')}';
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    // Leaving mid-take would lose the video.
++    return PopScope(
++      canPop: !_recording && !_busy,
++      child: Scaffold(
++        backgroundColor: Colors.black,
++        body: Stack(
++          fit: StackFit.expand,
++          children: [
++            _preview(),
++            SafeArea(child: _overlay()),
++          ],
++        ),
++      ),
++    );
++  }
++
++  /// Shows exactly the area that will be in the saved video.
++  Widget _preview() {
++    if (_error != null) {
++      return Theme(
++        data: ThemeData.dark(),
++        child: MessageView(
++          icon: Icons.videocam_off,
++          title: 'Camera unavailable',
++          message: _error,
++          onAction: _openCamera,
++        ),
++      );
++    }
++    final camera = _camera;
++    final size = camera?.value.previewSize;
++    if (camera == null || size == null) {
++      return const Center(child: CircularProgressIndicator());
++    }
++    return Center(
++      child: AspectRatio(
++        aspectRatio: _format.ratio,
++        child: ClipRect(
++          child: FittedBox(
++            fit: BoxFit.cover,
++            // previewSize is reported in landscape, so swap the sides.
++            child: SizedBox(
++              width: size.height,
++              height: size.width,
++              child: CameraPreview(camera),
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
++  Widget _overlay() {
++    return LayoutBuilder(
++      builder: (context, box) => Column(
++        children: [
++          Row(
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              SizedBox(
++                width: 48,
++                child: Navigator.canPop(context) && !_recording
++                    ? const BackButton(color: Colors.white)
++                    : null,
++              ),
++              Expanded(
++                child: SizedBox(
++                  height: box.maxHeight * 0.42,
++                  child: ValueListenableBuilder(
++                    valueListenable: _store.scripts,
++                    builder: (context, scripts, _) =>
++                        ScriptCard(scripts: scripts),
++                  ),
++                ),
++              ),
++              SizedBox(
++                width: 48,
++                child: IconButton(
++                  tooltip: 'Video settings',
++                  color: Colors.white,
++                  icon: const Icon(Icons.format_list_bulleted),
++                  onPressed: _recording || _busy ? null : _openScripts,
++                ),
++              ),
++            ],
++          ),
++          const Spacer(),
++          _controls(),
++        ],
++      ),
++    );
++  }
++
++  Widget _controls() {
++    final locked = _recording || _busy;
++    return ColoredBox(
++      color: AppStyle.cameraTint,
++      child: Padding(
++        padding: const EdgeInsets.symmetric(vertical: 8),
++        child: Column(
++          children: [
++            if (_recording)
++              Padding(
++                padding: const EdgeInsets.all(12),
++                child: Text(
++                  _elapsed,
++                  style: const TextStyle(color: Colors.white, fontSize: 16),
++                ),
++              )
++            else
++              Row(
++                mainAxisAlignment: MainAxisAlignment.center,
++                children: [
++                  for (final format in VideoFormat.values)
++                    TextButton(
++                      onPressed: locked
++                          ? null
++                          : () => setState(() => _format = format),
++                      child: Text(
++                        format.label,
++                        style: TextStyle(
++                          color: Colors.white.withValues(
++                            alpha: format == _format ? 1 : 0.6,
++                          ),
++                          fontWeight: format == _format
++                              ? FontWeight.bold
++                              : FontWeight.normal,
++                        ),
++                      ),
++                    ),
++                ],
++              ),
++            const SizedBox(height: 8),
++            Semantics(
++              button: true,
++              label: _recording ? 'Stop recording' : 'Start recording',
++              child: GestureDetector(
++                onTap: _recording ? _stop : _start,
++                child: Container(
++                  width: 72,
++                  height: 72,
++                  alignment: Alignment.center,
++                  decoration: const BoxDecoration(
++                    color: Colors.white,
++                    shape: BoxShape.circle,
++                  ),
++                  child: _busy
++                      ? const CircularProgressIndicator()
++                      : AnimatedContainer(
++                          duration: AppStyle.fast,
++                          width: 28,
++                          height: 28,
++                          decoration: BoxDecoration(
++                            color: AppStyle.danger,
++                            borderRadius: BorderRadius.circular(
++                              _recording ? 6 : 14,
++                            ),
++                          ),
++                        ),
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/features/camera/script.dart b/lib/features/camera/script.dart
+new file mode 100644
+index 0000000..1950eee
+--- /dev/null
++++ b/lib/features/camera/script.dart
+@@ -0,0 +1,27 @@
++/// One script (a "scene" on the camera screen).
++class Script {
++  const Script({required this.id, required this.content});
++
++  factory Script.fromMap(Map<String, dynamic> map) =>
++      Script(id: map['script_id'] as String, content: map['content'] as String);
++
++  final String id;
++  final String content;
++
++  Map<String, dynamic> toMap() => {'script_id': id, 'content': content};
++}
++
++/// Reads the reply of `POST /generate_script`. Accepts
++/// `{"scripts": [...]}` where each entry is text or `{"content": text}`,
++/// or a single `{"content": text}`. Returns an empty list for anything else.
++List<String> parseGeneratedScripts(Object? reply) {
++  if (reply is! Map) return const [];
++  final list = reply['scripts'] ?? [reply];
++  if (list is! List) return const [];
++  return [
++    for (final entry in list)
++      if ((entry is Map ? entry['content'] : entry) case final String text
++          when text.trim().isNotEmpty)
++        text.trim(),
++  ];
++}
+diff --git a/lib/features/camera/script_store.dart b/lib/features/camera/script_store.dart
+new file mode 100644
+index 0000000..0fcd5a9
+--- /dev/null
++++ b/lib/features/camera/script_store.dart
+@@ -0,0 +1,82 @@
++import 'package:flutter/foundation.dart';
++import 'package:sqflite/sqflite.dart';
++
++import 'script.dart';
++
++/// The scripts, saved on the device in SQLite.
++///
++/// [scripts] is the in-memory array of objects the screens read from. Every
++/// change is written to the database first, then the array is refreshed.
++class ScriptStore {
++  ScriptStore._();
++  static final instance = ScriptStore._();
++
++  static const _table = 'scripts';
++
++  final scripts = ValueNotifier<List<Script>>(const []);
++
++  Future<Database>? _db;
++  int _lastId = 0;
++
++  Future<Database> get _database => _db ??= _open().onError((Object e, s) {
++    _db = null; // Try again next time.
++    Error.throwWithStackTrace(e, s);
++  });
++
++  Future<Database> _open() async => openDatabase(
++    '${await getDatabasesPath()}/vidpal.db',
++    version: 1,
++    onCreate: (db, _) async {
++      await db.execute(
++        'CREATE TABLE $_table (script_id TEXT PRIMARY KEY, content TEXT NOT NULL)',
++      );
++      // Examples, so the camera card has something to show on first run.
++      for (final text in [
++        'Hi, welcome to my channel. Today I want to show you something new.',
++        'Thanks for watching. Follow for more!',
++      ]) {
++        await db.insert(_table, Script(id: _newId(), content: text).toMap());
++      }
++    },
++  );
++
++  String _newId() {
++    final now = DateTime.now().microsecondsSinceEpoch;
++    _lastId = now > _lastId ? now : _lastId + 1;
++    return 'script_$_lastId';
++  }
++
++  Future<void> load() async => _refresh(await _database);
++
++  Future<void> _refresh(Database db) async {
++    final rows = await db.query(_table, orderBy: 'rowid');
++    scripts.value = rows.map(Script.fromMap).toList();
++  }
++
++  Future<void> add(List<String> contents) async {
++    final db = await _database;
++    await db.transaction((txn) async {
++      for (final text in contents) {
++        await txn.insert(_table, Script(id: _newId(), content: text).toMap());
++      }
++    });
++    await _refresh(db);
++  }
++
++  Future<void> update(String id, String content) async {
++    final db = await _database;
++    await db.update(
++      _table,
++      {'content': content},
++      where: 'script_id = ?',
++      whereArgs: [id],
++    );
++    await _refresh(db);
++  }
++
++  Future<void> delete(String id) async {
++    final db = await _database;
++    await db.delete(_table, where: 'script_id = ?', whereArgs: [id]);
++    await _refresh(db);
++  }
++}
+diff --git a/lib/features/camera/video_export.dart b/lib/features/camera/video_export.dart
+new file mode 100644
+index 0000000..8021c3a
+--- /dev/null
++++ b/lib/features/camera/video_export.dart
+@@ -0,0 +1,50 @@
++import 'package:gal/gal.dart';
++import 'package:path_provider/path_provider.dart';
++import 'package:pro_video_editor/pro_video_editor.dart';
++
++import 'video_format.dart';
++
++/// Crops a recording to [format] and saves it to the phone's gallery.
++///
++/// The camera always records its full frame, so cropping happens afterwards.
++/// Returns false if cropping failed and the full frame was saved instead,
++/// so a take is never lost.
++Future<bool> saveRecording(String path, VideoFormat format) async {
++  var output = path;
++  var cropped = true;
++  try {
++    final size = (await ProVideoEditor.instance.getMetadata(
++      EditorVideo.file(path),
++    )).resolution;
++    final width = size.width.round();
++    final height = size.height.round();
++    final crop = centeredCrop(width, height, format.ratio);
++    // Skip the re-encode when the camera already gave us the right shape.
++    if (width - crop.width > 2 || height - crop.height > 2) {
++      final folder = await getTemporaryDirectory();
++      final target =
++          '${folder.path}/vidpal_${DateTime.now().millisecondsSinceEpoch}.mp4';
++      await ProVideoEditor.instance.renderVideoToFile(
++        target,
++        VideoRenderData(
++          videoSegments: [VideoSegment(video: EditorVideo.file(path))],
++          transform: ExportTransform(
++            x: crop.x,
++            y: crop.y,
++            width: crop.width,
++            height: crop.height,
++          ),
++        ),
++      );
++      output = target;
++    }
++  } catch (_) {
++    cropped = false;
++  }
++
++  if (!await Gal.hasPermission() && !await Gal.requestPermission()) {
++    throw Exception('Allow gallery access to save videos.');
++  }
++  await Gal.putVideo(output);
++  return cropped;
++}
+diff --git a/lib/features/camera/video_format.dart b/lib/features/camera/video_format.dart
+new file mode 100644
+index 0000000..ec1d5dd
+--- /dev/null
++++ b/lib/features/camera/video_format.dart
+@@ -0,0 +1,27 @@
++/// The frame sizes (aspect ratios) a creator can pick.
++enum VideoFormat {
++  portrait('9:16', 9 / 16),
++  feed('4:5', 4 / 5),
++  youtube('16:9', 16 / 9);
++
++  const VideoFormat(this.label, this.ratio);
++
++  final String label;
++
++  /// Width divided by height.
++  final double ratio;
++}
++
++/// The biggest centered area of a [width] x [height] video that has [ratio].
++/// Sizes are even numbers, which video encoders require.
++({int x, int y, int width, int height}) centeredCrop(
++  int width,
++  int height,
++  double ratio,
++) {
++  int even(double v) => v.round() & ~1;
++  final tooWide = width / height > ratio;
++  final w = tooWide ? even(height * ratio) : width & ~1;
++  final h = tooWide ? height & ~1 : even(width / ratio);
++  return (x: (width - w) ~/ 2, y: (height - h) ~/ 2, width: w, height: h);
++}
+diff --git a/lib/features/home/home_shell.dart b/lib/features/home/home_shell.dart
+index 1d96c50..f6e25b5 100644
+--- a/lib/features/home/home_shell.dart
++++ b/lib/features/home/home_shell.dart
+@@ -1,6 +1,7 @@
+ import 'package:flutter/material.dart';
+ 
+ import '../../config/app_style.dart';
++import '../camera/record_screen.dart';
+ import '../items/items_screen.dart';
+ import '../profile/profile_screen.dart';
+ import '../settings/settings_screen.dart';
+@@ -52,6 +53,13 @@ class _HomeShellState extends State<HomeShell>
+   }
+ 
+   void _select(int index) {
++    // "Record" opens full screen, so the camera only runs while you use it.
++    if (index == _tabs.length) {
++      _navigator.push(
++        MaterialPageRoute<void>(builder: (_) => const RecordScreen()),
++      );
++      return;
++    }
+     if (index == _index) return;
+     setState(() => _index = index);
+     _fade.forward(from: 0);
+@@ -74,6 +82,10 @@ class _HomeShellState extends State<HomeShell>
+         destinations: [
+           for (final tab in _tabs)
+             NavigationDestination(icon: Icon(tab.icon), label: tab.label),
++          const NavigationDestination(
++            icon: Icon(Icons.videocam_outlined),
++            label: 'Record',
++          ),
+         ],
+       ),
+     );
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 11ff418..259a2ce 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -12,6 +12,11 @@ dependencies:
+     sdk: flutter
+   clerk_auth: 0.0.18-beta      # pinned: beta, may break between versions
+   clerk_flutter: 0.0.18-beta   # pinned
++  camera: ^0.12.0
++  gal: ^3.0.0
++  path_provider: ^2.1.5
++  pro_video_editor: ^2.67.0
++  sqflite: ^2.4.0
+   google_fonts: ^8.2.1         # 9.x uses material_ui, which clashes with this app
+   http: ^1.2.0
+   image_picker: ^1.1.0
+diff --git a/test/camera_test.dart b/test/camera_test.dart
+new file mode 100644
+index 0000000..feaca98
+--- /dev/null
++++ b/test/camera_test.dart
+@@ -0,0 +1,42 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:vidpal/features/camera/script.dart';
++import 'package:vidpal/features/camera/video_format.dart';
++
++void main() {
++  test('crops a 1080x1920 recording to each frame size', () {
++    expect(centeredCrop(1080, 1920, VideoFormat.portrait.ratio), (
++      x: 0,
++      y: 0,
++      width: 1080,
++      height: 1920,
++    ));
++    expect(centeredCrop(1080, 1920, VideoFormat.feed.ratio), (
++      x: 0,
++      y: 285,
++      width: 1080,
++      height: 1350,
++    ));
++    expect(centeredCrop(1080, 1920, VideoFormat.youtube.ratio), (
++      x: 0,
++      y: 656,
++      width: 1080,
++      height: 608,
++    ));
++  });
++
++  test('reads generated scripts', () {
++    expect(
++      parseGeneratedScripts({
++        'scripts': [
++          'one',
++          {'content': ' two '},
++          '',
++          5,
++        ],
++      }),
++      ['one', 'two'],
++    );
++    expect(parseGeneratedScripts({'content': 'solo'}), ['solo']);
++    expect(parseGeneratedScripts(null), isEmpty);
++  });
++}
+diff --git a/tool/mock_server.dart b/tool/mock_server.dart
+index de6f2ca..e1c5676 100644
+--- a/tool/mock_server.dart
++++ b/tool/mock_server.dart
+@@ -24,6 +24,13 @@ Future<void> main() async {
+       if (method == 'DELETE' && request.uri.path == '/me') {
+         items.clear();
+         status = 204;
++      } else if (method == 'POST' && request.uri.path == '/generate_script') {
++        reply = {
++          'scripts': [
++            'Hey everyone! Today we are talking about ${data['prompt']}.',
++            'That is it for today. Follow for more!',
++          ],
++        };
+       } else if (parts.isEmpty || parts[0] != 'items' || parts.length > 2) {
+         status = 404;
+       } else if (id == null && method == 'GET') {
+diff --git a/tool/setup.dart b/tool/setup.dart
+index ebc1508..38e0456 100644
+--- a/tool/setup.dart
++++ b/tool/setup.dart
+@@ -47,6 +47,25 @@ Future<void> main() async {
+     'xmlns:android="http://schemas.android.com/apk/res/android">',
+     '\n    <uses-permission android:name="android.permission.INTERNET" />',
+   );
++  for (final name in ['CAMERA', 'RECORD_AUDIO']) {
++    patch(
++      manifest,
++      'android.permission.$name',
++      'xmlns:android="http://schemas.android.com/apk/res/android">',
++      '\n    <uses-permission android:name="android.permission.$name" />',
++    );
++  }
++  for (final (key, text) in [
++    ('NSMicrophoneUsageDescription', 'Used to record sound for your videos.'),
++    ('NSPhotoLibraryAddUsageDescription', 'Used to save your videos.'),
++  ]) {
++    patch(
++      'ios/Runner/Info.plist',
++      key,
++      '<dict>',
++      '\n\t<key>$key</key>\n\t<string>$text</string>',
++    );
++  }
+   patch(
+     'ios/Runner/Info.plist',
+     'NSPhotoLibraryUsageDescription',
