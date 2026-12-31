@@ -6,30 +6,22 @@ import '../../widgets/glass_surface.dart';
 import 'script.dart';
 
 /// The glassy teleprompter card shown on top of the live camera.
-/// `<` goes back a scene, `>` goes forward.
-class ScriptCard extends StatefulWidget {
-  const ScriptCard({super.key, required this.scripts});
+/// The screen decides which scene it shows.
+class ScriptCard extends StatelessWidget {
+  const ScriptCard({super.key, required this.video, required this.index});
 
-  final List<Script> scripts;
+  /// The video being recorded, or null if none has been created.
+  final Video? video;
 
-  @override
-  State<ScriptCard> createState() => _ScriptCardState();
-}
-
-class _ScriptCardState extends State<ScriptCard> {
-  int _index = 0;
-
-  @override
-  void didUpdateWidget(ScriptCard old) {
-    super.didUpdateWidget(old);
-    final last = widget.scripts.length - 1;
-    if (_index > last) _index = last < 0 ? 0 : last;
-  }
+  /// Position of the scene to show.
+  final int index;
 
   @override
   Widget build(BuildContext context) {
-    final scripts = widget.scripts;
-    final script = scripts.isEmpty ? null : scripts[_index];
+    final video = this.video;
+    final script = video == null || video.scripts.isEmpty
+        ? null
+        : video.scripts[index];
     final style = GoogleFonts.poppins(
       color: Colors.white,
       shadows: const [Shadow(blurRadius: 6, color: Colors.black38)],
@@ -42,38 +34,27 @@ class _ScriptCardState extends State<ScriptCard> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous scene',
-                  color: Colors.white,
-                  disabledColor: Colors.white30,
-                  iconSize: 28,
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  onPressed: _index > 0 ? () => setState(() => _index--) : null,
-                ),
-                Expanded(
-                  child: Text(
-                    script == null ? 'No script' : 'Scene ${_index + 1}',
-                    textAlign: TextAlign.center,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: SizedBox(
+              width: double.infinity,
+              child: Column(
+                children: [
+                  if (video != null)
+                    Text(
+                      video.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.copyWith(fontSize: 12),
+                    ),
+                  Text(
+                    script == null ? 'No script' : 'Scene ${index + 1}',
                     style: style.copyWith(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Next scene',
-                  color: Colors.white,
-                  disabledColor: Colors.white30,
-                  iconSize: 28,
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  onPressed: _index < scripts.length - 1
-                      ? () => setState(() => _index++)
-                      : null,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           Divider(
@@ -91,7 +72,10 @@ class _ScriptCardState extends State<ScriptCard> {
               child: SizedBox(
                 width: double.infinity,
                 child: Text(
-                  script?.content ?? 'Tap the list icon above to add a script.',
+                  script?.content ??
+                      (video == null
+                          ? 'Tap the list icon above to create a video.'
+                          : 'Tap the list icon above to add a script.'),
                   style: style.copyWith(
                     fontSize: 17,
                     fontWeight: FontWeight.w500,

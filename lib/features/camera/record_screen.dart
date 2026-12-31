@@ -34,6 +34,8 @@ class _RecordScreenState extends State<RecordScreen> {
   bool _paused = false;
   final _watch = Stopwatch();
   Timer? _ticker;
+  int _scene = 0; // position of the script on screen
+  String? _sceneVideoId;
 
   @override
   void initState() {
@@ -41,6 +43,7 @@ class _RecordScreenState extends State<RecordScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _lifecycle = AppLifecycleListener(onHide: _release, onShow: _openCamera);
     _openCamera();
+    _store.addListener(_onScriptsChanged);
     _loadScripts();
   }
 
@@ -48,9 +51,25 @@ class _RecordScreenState extends State<RecordScreen> {
   void dispose() {
     SystemChrome.setPreferredOrientations(const []);
     _lifecycle.dispose();
+    _store.removeListener(_onScriptsChanged);
     _ticker?.cancel();
     _camera?.dispose();
     super.dispose();
+  }
+
+  int get _sceneCount => _store.selected?.scripts.length ?? 0;
+
+  void _onScriptsChanged() {
+    setState(() {
+      final id = _store.selected?.id;
+      // A different video starts again at scene 1.
+      if (id != _sceneVideoId) _scene = 0;
+      _sceneVideoId = id;
+      // Scripts may have been deleted.
+      if (_scene >= _sceneCount) {
+        _scene = _sceneCount == 0 ? 0 : _sceneCount - 1;
+      }
+    });
   }
 
   Future<void> _loadScripts() async {
@@ -209,7 +228,10 @@ class _RecordScreenState extends State<RecordScreen> {
             _preview(),
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 child: _overlay(),
               ),
             ),
@@ -280,10 +302,7 @@ class _RecordScreenState extends State<RecordScreen> {
           // Floating Teleprompter Card
           SizedBox(
             height: box.maxHeight * 0.34,
-            child: ValueListenableBuilder(
-              valueListenable: _store.scripts,
-              builder: (context, scripts, _) => ScriptCard(scripts: scripts),
-            ),
+            child: ScriptCard(video: _store.selected, index: _scene),
           ),
           const Spacer(),
           // Bottom Glass Control Dock
@@ -354,7 +373,9 @@ class _RecordScreenState extends State<RecordScreen> {
                         style: TextStyle(
                           color: format == _format
                               ? Colors.black87
-                              : Colors.white.withValues(alpha: locked ? 0.4 : 0.9),
+                              : Colors.white.withValues(
+                                  alpha: locked ? 0.4 : 0.9,
+                                ),
                           fontWeight: FontWeight.w600,
                           fontSize: 14,
                         ),
@@ -399,7 +420,9 @@ class _RecordScreenState extends State<RecordScreen> {
                         Text(
                           _paused ? '$_elapsed PAUSED' : _elapsed,
                           style: TextStyle(
-                            color: _paused ? Colors.amber : const Color(0xFFFF6B6B),
+                            color: _paused
+                                ? Colors.amber
+                                : const Color(0xFFFF6B6B),
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.5,
@@ -413,11 +436,17 @@ class _RecordScreenState extends State<RecordScreen> {
 
           // Transport Controls Row
           Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              _glassCircleButton(
+                icon: Icons.chevron_left_rounded,
+                tooltip: 'Previous scene',
+                onTap: _scene > 0 ? () => setState(() => _scene--) : null,
+              ),
+
               // Left Slot: Frosted Pause / Resume Button
               SizedBox(
-                width: 72,
+                width: 52,
                 child: _recording
                     ? Center(
                         child: Semantics(
@@ -450,8 +479,6 @@ class _RecordScreenState extends State<RecordScreen> {
                     : null,
               ),
 
-              const SizedBox(width: 20),
-
               // Center Slot: Double-ringed Record / Stop Button
               Semantics(
                 button: true,
@@ -479,7 +506,9 @@ class _RecordScreenState extends State<RecordScreen> {
                           ? const SizedBox(
                               width: 26,
                               height: 26,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                              ),
                             )
                           : AnimatedContainer(
                               duration: AppStyle.fast,
@@ -497,10 +526,16 @@ class _RecordScreenState extends State<RecordScreen> {
                 ),
               ),
 
-              const SizedBox(width: 20),
+              // Balances the pause slot so the record button stays centered.
+              const SizedBox(width: 52),
 
-              // Right Slot: Balanced spacer to keep the record button dead-center
-              const SizedBox(width: 72),
+              _glassCircleButton(
+                icon: Icons.chevron_right_rounded,
+                tooltip: 'Next scene',
+                onTap: _scene < _sceneCount - 1
+                    ? () => setState(() => _scene++)
+                    : null,
+              ),
             ],
           ),
         ],

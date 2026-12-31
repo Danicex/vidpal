@@ -1,22 +1,33 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'script.dart';
+import 'script_schema.dart';
 
-/// The scripts, saved on the device in SQLite.
+/// Videos and their scripts, saved on the device in SQLite.
 ///
-/// [scripts] is the in-memory array of objects the screens read from. Every
-/// change is written to the database first, then the array is refreshed.
-class ScriptStore {
+/// [videos] is the in-memory array the screens read from. Every change is
+/// written to the database first, then the array is refreshed.
+class ScriptStore extends ChangeNotifier {
   ScriptStore._();
   static final instance = ScriptStore._();
 
-  static const _table = 'scripts';
+  static const _selectedKey = 'selected_video';
 
-  final scripts = ValueNotifier<List<Script>>(const []);
+  List<Video> videos = const [];
+  String? _selectedId;
 
   Future<Database>? _db;
   int _lastId = 0;
+
+  /// The video whose scripts the camera shows.
+  Video? get selected {
+    for (final video in videos) {
+      if (video.id == _selectedId) return video;
+    }
+    return videos.isEmpty ? null : videos.last;
+  }
 
   Future<Database> get _database => _db ??= _open().onError((Object e, s) {
     _db = null; // Try again next time.
@@ -25,48 +36,106 @@ class ScriptStore {
 
   Future<Database> _open() async => openDatabase(
     '${await getDatabasesPath()}/vidpal.db',
-    version: 1,
+    version: 2,
+    // SQLite ignores "ON DELETE CASCADE" unless this is on.
+    onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
     onCreate: (db, _) async {
-      await db.execute(
-        'CREATE TABLE $_table (script_id TEXT PRIMARY KEY, content TEXT NOT NULL)',
-      );
-      // Examples, so the camera card has something to show on first run.
-      for (final text in [
-        'Hi, welcome to my channel. Today I want to show you something new.',
-        'Thanks for watching. Follow for more!',
-      ]) {
-        await db.insert(_table, Script(id: _newId(), content: text).toMap());
+      await db.execute(createVideos);
+      await db.execute(createScripts);
+    },
+    onUpgrade: (db, from, _) async {
+      if (from < 2) {
+        for (final sql in upgradeFromV1) {
+          await db.execute(sql);
+        }
       }
     },
   );
 
-  String _newId() {
+  String _newId(String kind) {
     final now = DateTime.now().microsecondsSinceEpoch;
     _lastId = now > _lastId ? now : _lastId + 1;
-    return 'script_$_lastId';
+    return '${kind}_$_lastId';
   }
 
-  Future<void> load() async => _refresh(await _database);
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedId = prefs.getString(_selectedKey);
+    await _refresh(await _database);
+  }
 
   Future<void> _refresh(Database db) async {
-    final rows = await db.query(_table, orderBy: 'rowid');
-    scripts.value = rows.map(Script.fromMap).toList();
+    final videoRows = await db.query('videos', orderBy: 'rowid');
+    final scriptRows = await db.query('scripts', orderBy: 'rowid');
+    final scripts = scriptRows.map(Script.fromMap).toList();
+    videos = [
+      for (final row in videoRows)
+        Video(
+          id: row['video_id'] as String,
+          title: row['title'] as String,
+          scripts: [
+            for (final script in scripts)
+              if (script.videoId == row['video_id']) script,
+          ],
+        ),
+    ];
+    notifyListeners();
   }
 
-  Future<void> add(List<String> contents) async {
+  Future<void> select(String videoId) async {
+    _selectedId = videoId;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_selectedKey, videoId);
+  }
+
+  /// Creates a video and makes it the one the camera shows.
+  Future<String> addVideo(String title) async {
+    final db = await _database;
+    final id = _newId('video');
+    await db.insert('videos', {'video_id': id, 'title': title});
+    await _refresh(db);
+    await select(id);
+    return id;
+  }
+
+  Future<void> renameVideo(String id, String title) async {
+    final db = await _database;
+    await db.update(
+      'videos',
+      {'title': title},
+      where: 'video_id = ?',
+      whereArgs: [id],
+    );
+    await _refresh(db);
+  }
+
+  /// Deletes the video and all of its scripts.
+  Future<void> deleteVideo(String id) async {
+    final db = await _database;
+    await db.delete('videos', where: 'video_id = ?', whereArgs: [id]);
+    await _refresh(db);
+  }
+
+  Future<void> addScripts(String videoId, List<String> contents) async {
     final db = await _database;
     await db.transaction((txn) async {
       for (final text in contents) {
-        await txn.insert(_table, Script(id: _newId(), content: text).toMap());
+        final script = Script(
+          id: _newId('script'),
+          videoId: videoId,
+          content: text,
+        );
+        await txn.insert('scripts', script.toMap());
       }
     });
     await _refresh(db);
   }
 
-  Future<void> update(String id, String content) async {
+  Future<void> updateScript(String id, String content) async {
     final db = await _database;
     await db.update(
-      _table,
+      'scripts',
       {'content': content},
       where: 'script_id = ?',
       whereArgs: [id],
@@ -74,9 +143,9 @@ class ScriptStore {
     await _refresh(db);
   }
 
-  Future<void> delete(String id) async {
+  Future<void> deleteScript(String id) async {
     final db = await _database;
-    await db.delete(_table, where: 'script_id = ?', whereArgs: [id]);
+    await db.delete('scripts', where: 'script_id = ?', whereArgs: [id]);
     await _refresh(db);
   }
 }
