@@ -43,6 +43,7 @@ Make a model with `fromJson`, then:
     DELETE /items/:id    -> 204
     DELETE /me           -> 204  (delete all this user's data; safe to repeat)
     POST   /generate_script {prompt} -> {scripts: [text, ...]}
+    POST   /video {video_id, title, scripts, audio, video} -> 2xx
 
 Every request has `Authorization: Bearer <Clerk session token>`. Your server
 **must verify it** with a Clerk backend SDK, take the user ID from the verified

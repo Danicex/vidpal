@@ -9,7 +9,7 @@ import '../../widgets/feedback.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/states.dart';
 import 'display_script.dart';
-import 'record_config_screen.dart';
+import '../video_setting/video_setting_screen.dart';
 import 'script_store.dart';
 import 'video_export.dart';
 import 'video_format.dart';
@@ -207,7 +207,7 @@ class _RecordScreenState extends State<RecordScreen> {
 
   void _openScripts() => Navigator.push(
     context,
-    MaterialPageRoute<void>(builder: (_) => const RecordConfigScreen()),
+    MaterialPageRoute<void>(builder: (_) => const VideoSettingScreen()),
   );
 
   String get _elapsed {

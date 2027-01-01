@@ -31,6 +31,10 @@ Future<void> main() async {
             'That is it for today. Follow for more!',
           ],
         };
+      } else if (method == 'POST' && request.uri.path == '/video') {
+        stdout.writeln(const JsonEncoder.withIndent('  ').convert(data));
+        reply = {'status': 'received'};
+        status = 201;
       } else if (parts.isEmpty || parts[0] != 'items' || parts.length > 2) {
         status = 404;
       } else if (id == null && method == 'GET') {

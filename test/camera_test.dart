@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vidpal/features/camera/script.dart';
+import 'package:vidpal/features/camera/script_chunker.dart';
 import 'package:vidpal/features/camera/video_format.dart';
 
 void main() {
@@ -22,6 +23,20 @@ void main() {
       width: 1080,
       height: 608,
     ));
+  });
+
+  test('cuts text into memorizable bits', () {
+    expect(chunkText('  \n\n '), isEmpty);
+    expect(chunkText('One two. Three four! Five?', maxWords: 4), [
+      'One two. Three four!',
+      'Five?',
+    ]);
+    expect(chunkText('Intro\r\n\r\nBody line one\r\nline two'), [
+      'Intro',
+      'Body line one line two',
+    ]);
+    expect(chunkText('a b c, d e f', maxWords: 3), ['a b c,', 'd e f']);
+    expect(chunkText('a b c d e f g', maxWords: 3), ['a b', 'c d', 'e f g']);
   });
 
   test('reads generated scripts', () {

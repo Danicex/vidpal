@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../config/app_style.dart';
 import '../../core/api_client.dart';
-import '../../core/services.dart';
-import '../../core/validators.dart';
 import '../../widgets/feedback.dart';
 import '../../widgets/states.dart';
 import 'script.dart';
+import 'script_actions.dart';
 import 'script_store.dart';
 
 /// Video settings: create videos and write the scripts that belong to each.
@@ -41,7 +40,7 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _TextForm(
+    builder: (_) => ScriptTextForm(
       label: label,
       button: button,
       initial: initial,
@@ -66,6 +65,11 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
                 Icons.note_add_outlined,
                 'Add script to "${video.title}"',
                 () => _editScript(video),
+              ),
+              (
+                Icons.upload_file,
+                'Upload .txt to "${video.title}"',
+                () => _uploadText(video),
               ),
               (
                 Icons.auto_awesome,
@@ -125,10 +129,22 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
     if (text == null) return;
     await _run(
       () => script == null
-          ? _store.addScripts(video.id, [text])
+          ? _addText(video, text)
           : _store.updateScript(script.id, text),
     );
   }
+
+  Future<void> _addText(Video video, String text) async {
+    final count = await _store.addText(video.id, text);
+    if (mounted) {
+      showToast(context, 'Added $count ${count == 1 ? 'scene' : 'scenes'}');
+    }
+  }
+
+  Future<void> _uploadText(Video video) => _run(() async {
+    final text = await pickTextFile();
+    if (text != null) await _addText(video, text);
+  });
 
   Future<void> _deleteScript(Script script) async {
     final ok = await confirmDialog(
@@ -150,11 +166,7 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
     if (prompt == null || !mounted) return;
     setState(() => _generatingFor = video.id);
     await _run(() async {
-      final reply = await api.post('/generate_script', {
-        'prompt': prompt,
-      }, timeout: const Duration(seconds: 60)); // AI replies can be slow.
-      final scripts = parseGeneratedScripts(reply);
-      if (scripts.isEmpty) throw ApiException('The AI returned no script');
+      final scripts = await requestScripts(prompt);
       await _store.addScripts(video.id, scripts);
     });
     if (mounted) setState(() => _generatingFor = null);
@@ -242,6 +254,11 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
                 label: const Text('Script'),
               ),
               TextButton.icon(
+                onPressed: () => _uploadText(video),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('.txt'),
+              ),
+              TextButton.icon(
                 onPressed: _generatingFor == null
                     ? () => _generate(video)
                     : null,
@@ -259,73 +276,6 @@ class _RecordConfigScreenState extends State<RecordConfigScreen> {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _TextForm extends StatefulWidget {
-  const _TextForm({
-    required this.label,
-    required this.button,
-    required this.initial,
-    required this.multiline,
-  });
-
-  final String label;
-  final String button;
-  final String initial;
-  final bool multiline;
-
-  @override
-  State<_TextForm> createState() => _TextFormState();
-}
-
-class _TextFormState extends State<_TextForm> {
-  final _form = GlobalKey<FormState>();
-  late final _text = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    if (_form.currentState!.validate()) {
-      Navigator.pop(context, _text.text.trim());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        AppStyle.spacing,
-        0,
-        AppStyle.spacing,
-        MediaQuery.viewInsetsOf(context).bottom + AppStyle.spacing,
-      ),
-      child: Form(
-        key: _form,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextFormField(
-              controller: _text,
-              autofocus: true,
-              minLines: widget.multiline ? 3 : 1,
-              maxLines: widget.multiline ? 8 : 1,
-              onFieldSubmitted: (_) => _submit(),
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(labelText: widget.label),
-              validator: Validators.required,
-            ),
-            const SizedBox(height: AppStyle.spacing),
-            FilledButton(onPressed: _submit, child: Text(widget.button)),
-          ],
-        ),
       ),
     );
   }

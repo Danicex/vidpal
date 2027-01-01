@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'script.dart';
+import 'script_chunker.dart';
 import 'script_schema.dart';
 
 /// Videos and their scripts, saved on the device in SQLite.
@@ -130,6 +131,14 @@ class ScriptStore extends ChangeNotifier {
       }
     });
     await _refresh(db);
+  }
+
+  /// Cuts [text] into memorizable bits and saves each one as a scene.
+  /// Returns how many were added. Pasted and uploaded text both come here.
+  Future<int> addText(String videoId, String text) async {
+    final chunks = chunkText(text);
+    if (chunks.isNotEmpty) await addScripts(videoId, chunks);
+    return chunks.length;
   }
 
   Future<void> updateScript(String id, String content) async {

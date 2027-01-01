@@ -1,4 +1,4 @@
-- separate script by video e
+
 - add filter to video 
 - remove thumbnail from the video and save path. 
 - create library screen - render created videos leave option to edit with capcut - bundle all video asset in a zip - have them import edits in capcut

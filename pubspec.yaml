@@ -13,6 +13,7 @@ dependencies:
   clerk_auth: 0.0.18-beta      # pinned: beta, may break between versions
   clerk_flutter: 0.0.18-beta   # pinned
   camera: ^0.12.0
+  file_selector: ^1.0.3
   gal: ^3.0.0
   path_provider: ^2.1.5
   pro_video_editor: ^2.67.0

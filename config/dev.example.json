@@ -1,4 +1,14 @@
 {
   "CLERK_PUBLISHABLE_KEY": "pk_test_REPLACE_ME",
-  "API_BASE_URL": "http://10.0.2.2:8080"
+  "API_BASE_URL": "http://10.0.2.2:8080",
+  "BG_LANDSCAPE_URL": "https://picsum.photos/seed/landscape/300/240",
+  "BG_GRADIENT_URL": "https://picsum.photos/seed/gradient/300/240",
+  "BG_STUDIO_URL": "https://picsum.photos/seed/studio/300/240",
+  "FILTER_CINEMATIC_URL": "https://picsum.photos/seed/cinematic/300/240",
+  "FILTER_WARM_URL": "https://picsum.photos/seed/warm/300/240",
+  "FILTER_COOL_URL": "https://picsum.photos/seed/cool/300/240",
+  "FILTER_VINTAGE_URL": "https://picsum.photos/seed/vintage/300/240",
+  "SOUND_CHILL_URL": "https://example.com/audio/chill.mp3",
+  "SOUND_UPBEAT_URL": "https://example.com/audio/upbeat.mp3",
+  "SOUND_CINEMATIC_URL": "https://example.com/audio/cinematic.mp3"
 }
